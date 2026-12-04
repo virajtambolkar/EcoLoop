@@ -13,6 +13,21 @@ function initFirebaseAdmin() {
   }
 
   try {
+    const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    if (serviceAccountJson && serviceAccountJson.trim().startsWith('{')) {
+      const parsed = JSON.parse(serviceAccountJson);
+      if (typeof parsed.private_key === 'string') {
+        parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+      }
+      admin.initializeApp({
+        credential: admin.credential.cert(parsed),
+      });
+      isAdminInitialized = true;
+      db = admin.firestore();
+      console.log('[Firebase Admin] Initialized using FIREBASE_SERVICE_ACCOUNT_JSON.');
+      return { admin, db, isAdminInitialized };
+    }
+
     const serviceAccountPath = process.env.FIREBASE_SERVICE_ACCOUNT_PATH;
     if (serviceAccountPath) {
       const cwdPath = path.resolve(process.cwd(), serviceAccountPath);
