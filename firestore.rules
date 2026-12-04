@@ -1,0 +1,82 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userExists() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasRole(role) {
+      return userExists() && getUserData().role == role;
+    }
+
+    function isVerifiedAdmin() {
+      return hasRole('admin') && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedNgo() {
+      return hasRole('ngo') && getUserData().isVerified == true;
+    }
+
+    // 1. Users collection
+    match /users/{uid} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.auth.uid == uid
+        && request.resource.data.role in ['donor', 'ngo', 'customer', 'admin']
+        && (request.resource.data.role != 'ngo' || request.resource.data.isVerified == false);
+      allow update: if isVerifiedAdmin()
+        || (isSignedIn() && request.auth.uid == uid
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.isVerified == resource.data.isVerified);
+      allow delete: if isVerifiedAdmin()
+        && resource.data.role in ['donor', 'ngo', 'customer'];
+    }
+
+    // 2. Donations collection
+    match /donations/{donationId} {
+      allow read: if isSignedIn();
+      allow create: if hasRole('donor') && request.resource.data.donorId == request.auth.uid;
+      allow update: if isVerifiedAdmin() || isVerifiedNgo();
+    }
+
+    // 3. Refurbish logs collection
+    match /refurbish_logs/{logId} {
+      allow read: if true;
+      allow create, update: if isVerifiedNgo() || isVerifiedAdmin();
+    }
+
+    // 4. Marketplace items collection
+    match /marketplace_items/{itemId} {
+      allow read: if true;
+      allow create: if isVerifiedNgo() || isVerifiedAdmin();
+      allow update: if isVerifiedNgo() || isVerifiedAdmin()
+        || (hasRole('customer') && resource.data.isSold == false && request.resource.data.isSold == true);
+    }
+
+    // 5. Orders collection
+    match /orders/{orderId} {
+      allow read: if isSignedIn() && (
+        resource.data.customerId == request.auth.uid
+        || resource.data.ngoId == request.auth.uid
+        || isVerifiedAdmin()
+      );
+      allow create: if hasRole('customer') && request.resource.data.customerId == request.auth.uid;
+      allow update: if isVerifiedAdmin() || isVerifiedNgo();
+    }
+
+    // 6. Admin notifications collection (managed via Firebase Admin backend)
+    match /admin_notifications/{notificationId} {
+      allow read, update: if isVerifiedAdmin();
+      allow create: if isSignedIn() && request.resource.data.actorUid == request.auth.uid;
+    }
+  }
+}
